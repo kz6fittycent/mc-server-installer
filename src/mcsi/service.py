@@ -1410,7 +1410,18 @@ def fabric_plan(version, bedrock, own):
     queue = [(p, None) for p in (BEDROCK_MODS if bedrock else ())] + [(p, "own") for p in own]
     while queue:
         project, wanted_by = queue.pop(0)
-        build = newest_build(project, version)
+        try:
+            build = newest_build(project, version)
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            # The author took it off Modrinth: no build will ever come.
+            if wanted_by == "own":
+                raise Refused(f"{own[project]['title']} is no longer on Modrinth (its author "
+                              "removed it), so it can't follow Minecraft. Remove it in Mods "
+                              "(press o).")
+            raise Refused(f"{wanted_by or 'Bedrock support'} needs {project}, which is no "
+                          "longer on Modrinth.")
         if build is None:
             if wanted_by is None:
                 raise Refused(f"Bedrock players can't join Minecraft {version} yet: {project} has no "
@@ -1804,6 +1815,7 @@ async def main():
             else:
                 raise Refused(f"Unknown request {name!r}.")
         except Refused as error:
+            log(f"request {name!r} refused: {error}")
             reply = {"ok": False, "error": str(error)}
         except Exception as error:
             log(f"request failed: {error!r}")
