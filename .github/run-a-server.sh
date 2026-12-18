@@ -46,11 +46,36 @@ snap run --shell "$SNAP_NAME" -c '
 
 echo "== A plain server"
 $C accept-eula >/dev/null
-echo "downloaded Minecraft $($C download | field version)"
+latest="$($C download | field version)"
+echo "downloaded Minecraft $latest"
 [[ "$($C start ram_mb=2048 | field ok)" == True ]] || fail "start was refused"
 wait_ready
 $C command text="list" | field reply
 stop_cleanly
+
+# Geyser takes days to follow a new Minecraft, and turning Bedrock on is rightly
+# refused until it does: test Bedrock and mods on the newest Minecraft Geyser has.
+geyser_mc="$(python3 - "$latest" <<'EOF'
+import json, sys, urllib.request
+def get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "mc-server-installer CI"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+latest = sys.argv[1]
+builds = get("https://api.modrinth.com/v2/project/geyser/version?loaders=%5B%22fabric%22%5D")
+supported = {v for b in builds for v in b["game_versions"]}
+if latest in supported:
+    print(latest)
+else:
+    released = {v["id"]: v["releaseTime"] for v in
+                get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")["versions"]}
+    print(max((v for v in supported if v in released), key=released.get))
+EOF
+)"
+if [[ "$geyser_mc" != "$latest" ]]; then
+  echo "== Geyser has no build for $latest yet: switching to $geyser_mc"
+  [[ "$($C download version="$geyser_mc" world=new | field ok)" == True ]] || fail "switching to $geyser_mc was refused"
+fi
 
 echo "== With Bedrock players"
 [[ "$($C settings bedrock=1 | field ok)" == True ]] || fail "turning Bedrock on was refused"
